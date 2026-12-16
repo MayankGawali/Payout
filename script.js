@@ -1,35 +1,23 @@
-// Global constants
-const FIXED_HOURS = 14;
-const EXTENDED_RATE = 100;
-const MILLISECONDS_PER_HOUR = 1000 * 60 * 60;
+const {
+    calculatePay,
+    extractPay,
+    formatDate,
+    calculateShiftHours
+} = window.PayrollCore;
 
-// Helper function to calculate pay based on hours
-function calculatePay(hours, baseRate) {
-    let totalPay = baseRate;
-    let extraHours = 0;
-    let extraPay = 0;
-
-    if (hours > FIXED_HOURS) {
-        extraHours = hours - FIXED_HOURS;
-        extraPay = extraHours * EXTENDED_RATE;
-        totalPay += extraPay;
-    }
-    return { totalPay, extraHours, extraPay };
+function showStatusMessage(message) {
+    const banner = document.getElementById('statusMessage');
+    if (!banner) return;
+    banner.textContent = message;
+    banner.hidden = false;
 }
 
-// Helper function to extract numerical pay from table cell text
-function extractPay(text) {
-    const payString = text.replace('₹', '').replace(/,/g, '');
-    return parseFloat(payString) || 0;
+function clearStatusMessage() {
+    const banner = document.getElementById('statusMessage');
+    if (!banner) return;
+    banner.textContent = '';
+    banner.hidden = true;
 }
-
-// Helper function to format date for display
-const formatDate = (dateString) => {
-    return new Date(dateString).toLocaleDateString('en-IN', {
-        month: 'short',
-        day: 'numeric'
-    });
-};
 
 // Function to update the totals (Grand Total and Employee Subtotals)
 function updateTotals() {
@@ -73,9 +61,18 @@ function updateTotals() {
 
 // Function to remove a row
 function removeRow(button) {
+    clearStatusMessage();
     const row = button.closest('tr');
     row.remove();
     updateTotals();
+
+    const remainingRows = document.querySelectorAll('#payrollTable tbody tr');
+    if (remainingRows.length === 0) {
+        document.getElementById('lastCalculatedAmount').textContent = '₹0';
+    } else {
+        const lastRowPay = extractPay(remainingRows[remainingRows.length - 1].cells[6].textContent);
+        document.getElementById('lastCalculatedAmount').textContent = `₹${lastRowPay.toLocaleString('en-IN')}`;
+    }
 }
 
 // FEATURE: Comprehensive Edit functionality
@@ -176,21 +173,18 @@ function editRow(button) {
         const newTotalPay = parseFloat(payInput.value);
         const basePay = parseFloat(hoursInput.dataset.basepay);
         
-        // Recalculate Total Hours from New Dates/Times
-        const loginDateTime = new Date(`${newStartDate}T${newLoginTime}:00`);
-        const logoutDateTime = new Date(`${newEndDate}T${newLogoutTime}:00`);
-        const durationMs = logoutDateTime - loginDateTime;
+        clearStatusMessage();
 
-        if (!newStartDate || !newEndDate || !newLoginTime || !newLogoutTime || durationMs < 0) {
-             alert("Error: Please provide valid dates and ensure Logout is after Login.");
-             return;
+        const shiftResult = calculateShiftHours(newStartDate, newLoginTime, newEndDate, newLogoutTime);
+        if (!shiftResult) {
+            showStatusMessage('Error: Please provide valid dates and ensure Logout is after Login.');
+            return;
         }
 
-        let totalHoursFloat = durationMs / MILLISECONDS_PER_HOUR;
-        const newHours = Math.round(totalHoursFloat * 2) / 2; // New calculated hours
+        const newHours = shiftResult.hours;
 
-        if (isNaN(newHours) || newHours < 0 || isNaN(newTotalPay) || newTotalPay < 0) {
-            alert("Invalid numeric value entered.");
+        if (!Number.isFinite(newHours) || newHours < 0 || !Number.isFinite(newTotalPay) || newTotalPay < 0) {
+            showStatusMessage('Invalid numeric value entered.');
             return;
         }
 
@@ -246,6 +240,7 @@ document.addEventListener('DOMContentLoaded', function() {
     // Form Submission Logic
     document.getElementById('payrollForm').addEventListener('submit', function(event) {
         event.preventDefault();
+        clearStatusMessage();
 
         const PAY_RATES = {
             'male-1500': 1500, 'female-1800': 1800,
@@ -261,22 +256,17 @@ document.addEventListener('DOMContentLoaded', function() {
 
         // Validation
         if (!name || !payRateKey || !startDateValue || !endDateValue || !loginTimeValue || !logoutTimeValue) {
-            document.getElementById('lastCalculatedAmount').textContent = "Input Error: Fill all fields.";
-            return;
-        }
-        
-        const loginDateTime = new Date(`${startDateValue}T${loginTimeValue}:00`);
-        const logoutDateTime = new Date(`${endDateValue}T${logoutTimeValue}:00`);
-        const durationMs = logoutDateTime - loginDateTime;
-
-        if (durationMs < 0) {
-            document.getElementById('lastCalculatedAmount').textContent = "Time Error: Check Dates/Times.";
+            showStatusMessage('Input Error: Please fill in all required fields before adding an entry.');
             return;
         }
 
-        // Calculate and Round Hours
-        let totalHoursFloat = durationMs / MILLISECONDS_PER_HOUR;
-        const totalHours = Math.round(totalHoursFloat * 2) / 2;
+        const shiftResult = calculateShiftHours(startDateValue, loginTimeValue, endDateValue, logoutTimeValue);
+        if (!shiftResult) {
+            showStatusMessage('Time Error: Logout date and time must be on or after login date and time.');
+            return;
+        }
+
+        const totalHours = shiftResult.hours;
 
         // Calculate Pay
         const basePayRate = PAY_RATES[payRateKey];
@@ -311,12 +301,14 @@ document.addEventListener('DOMContentLoaded', function() {
         buttonsDiv.classList.add('action-buttons');
         
         const editButton = document.createElement('button');
+        editButton.type = 'button';
         editButton.textContent = 'Edit';
         editButton.classList.add('edit-btn');
         editButton.onclick = function() { editRow(this); };
         buttonsDiv.appendChild(editButton);
 
         const deleteButton = document.createElement('button');
+        deleteButton.type = 'button';
         deleteButton.textContent = 'Remove';
         deleteButton.classList.add('delete-btn');
         deleteButton.onclick = function() { removeRow(this); };
